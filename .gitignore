@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.vscode/
+*.log
+.env
+vendor/
+.npm-cache
+ojt_xlsx
+ojt_tracker.zip

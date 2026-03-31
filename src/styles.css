@@ -1,5 +1,35 @@
 @import "tailwindcss";
 
+@layer components {
+  .panel {
+    @apply rounded-3xl border border-slate-900/8 bg-white/90 p-5 shadow-[0_18px_36px_rgba(18,47,79,0.12)] md:p-6;
+  }
+
+  .card {
+    @apply rounded-[18px] border border-slate-900/12 bg-linear-to-b from-white/95 to-[#f7f3ec]/95 p-4;
+  }
+
+  .input {
+    @apply w-full rounded-[14px] border border-slate-900/12 bg-white px-3.5 py-3 text-slate-900 outline-none transition focus:border-[#de8c3f] focus:ring-2 focus:ring-[#de8c3f]/25 disabled:cursor-not-allowed disabled:bg-slate-100;
+  }
+
+  .btn-primary {
+    @apply rounded-full bg-[#de8c3f] px-4 py-2.5 font-semibold text-white transition hover:-translate-y-0.5;
+  }
+
+  .btn-secondary {
+    @apply rounded-full border border-slate-900/12 bg-slate-900/8 px-4 py-2.5 font-semibold text-[#122f4f] transition hover:-translate-y-0.5;
+  }
+
+  .btn-danger {
+    @apply rounded-full bg-linear-to-br from-[#d86b3a] to-[#b13f2a] px-4 py-2.5 font-semibold text-white transition hover:-translate-y-0.5;
+  }
+
+  .tab {
+    @apply rounded-full border px-4 py-2.5 text-sm font-semibold transition hover:-translate-y-0.5;
+  }
+}
+
 @layer base {
   body {
     margin: 0;

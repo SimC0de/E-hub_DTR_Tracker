@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
+import Panel from "./components/sub-components/Panel";
+import Table from "./components/sub-components/Table";
+import Employees from "./components/Employees";
+import DTR from "./components/DTR";
+import Dashboard from "./components/Dashboard";
+import Summary from "./components/Summary";
+import Certificates from "./components/Certificates";
+import Stat from "./components/sub-components/Stat";
+import Field from "./components/sub-components/Field";
 
 const DB_NAME = "dtr-tracker-db";
 const DB_VERSION = 1;
 const STORE_NAME = "app-state";
 const STATE_RECORD_KEY = "main";
 const TABS = [
-  "Instructions",
   "Employees",
   "DTR",
   "Dashboard",
@@ -304,7 +312,7 @@ export default function App() {
     <div className="mx-auto max-w-360 p-4 md:p-6">
       <header className="grid gap-5 rounded-[28px] bg-[radial-gradient(circle_at_top_right,rgba(222,140,63,0.35),transparent_30%),linear-gradient(135deg,#122f4f_0%,#0b1f36_100%)] p-7 text-white shadow-[0_18px_36px_rgba(18,47,79,0.12)] lg:grid-cols-[1.6fr_1fr]">
         <div className="flex">
-          <img src="favicon2.png" className="max-w-45 h-auto"/>
+          <img src="favicon2.png" className="max-w-45 h-auto" />
           <div className="flex flex-col justify-center">
             <p className="mb-2 text-[0.84rem] uppercase tracking-[0.2em] text-[#ffd4a8]">
               OJT Daily Time Record
@@ -363,200 +371,37 @@ export default function App() {
       )}
 
       {tab === "Employees" && (
-        <Panel
-          title="Employee Master List"
-          subtitle={`Next available ID: ${nextEmployeeId(state.employees)}`}
-        >
-          <div className="mb-5 flex justify-end">
-            <button
-              className={primaryButtonClass}
-              type="button"
-              onClick={openAddEmployeeModal}
-            >
-              Add Employee
-            </button>
-          </div>
-          <Table
-            columns={[
-              "Employee ID",
-              "Name",
-              "Dept",
-              "Required Hours",
-              "Saturday",
-              "Email",
-              "Date Started",
-              "Actions",
-            ]}
-            rows={state.employees.map((row) => [
-              row.id,
-              row.name,
-              row.department,
-              row.requiredHours,
-              row.allowedSaturday,
-              row.email,
-              row.dateStarted,
-              <div
-                className="flex flex-wrap gap-2"
-                key={`employee-actions-${row.id}`}
-              >
-                <button
-                  className="rounded-full border border-slate-900/12 bg-slate-900/8 px-3 py-1.5 text-sm font-semibold text-[#122f4f]"
-                  type="button"
-                  onClick={() => startEmployeeEdit(row)}
-                >
-                  Edit
-                </button>
-                <button
-                  className="rounded-full border border-[#b13f2a]/20 bg-[#de4a34]/12 px-3 py-1.5 text-sm font-semibold text-[#b13f2a]"
-                  type="button"
-                  onClick={() => deleteEmployee(row.id)}
-                >
-                  Delete
-                </button>
-              </div>,
-            ])}
-          />
-        </Panel>
+        <Employees
+          employees={state.employees}
+          nextEmployeeIdLabel={nextEmployeeId(state.employees)}
+          onAddEmployee={openAddEmployeeModal}
+          onEditEmployee={startEmployeeEdit}
+          onDeleteEmployee={deleteEmployee}
+        />
       )}
 
       {tab === "DTR" && (
-        <Panel
-          title="Daily Time Record"
-          subtitle="Hours are calculated from In AM, Out AM, In PM, and Out PM."
-        >
-          <div className="mb-5 flex justify-end">
-            <button
-              className={primaryButtonClass}
-              type="button"
-              onClick={openAddDtrModal}
-            >
-              Add DTR Entry
-            </button>
-          </div>
-          <Table
-            columns={[
-              "Employee ID",
-              "Date",
-              "Day",
-              "In AM",
-              "Out AM",
-              "In PM",
-              "Out PM",
-              "Hours",
-              "Status",
-              "Remarks",
-              "Actions",
-            ]}
-            rows={[...state.dtrEntries]
-              .sort((a, b) => b.date.localeCompare(a.date))
-              .slice(0, 20)
-              .map((row) => [
-                row.employeeId,
-                row.date,
-                weekday(row.date),
-                row.inAm || "—",
-                row.outAm || "—",
-                row.inPm || "—",
-                row.outPm || "—",
-                hoursFor(row) || "—",
-                row.status,
-                row.remarks || "—",
-                <div
-                  className="flex flex-wrap gap-2"
-                  key={`dtr-actions-${row.id}`}
-                >
-                  <button
-                    className="rounded-full border border-slate-900/12 bg-slate-900/8 px-3 py-1.5 text-sm font-semibold text-[#122f4f]"
-                    type="button"
-                    onClick={() => startDtrEdit(row)}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    className="rounded-full border border-[#b13f2a]/20 bg-[#de4a34]/12 px-3 py-1.5 text-sm font-semibold text-[#b13f2a]"
-                    type="button"
-                    onClick={() => deleteDtr(row.id)}
-                  >
-                    Delete
-                  </button>
-                </div>,
-              ])}
-          />
-        </Panel>
+        <DTR
+          onAddDtrModal={openAddDtrModal}
+          dtrEntries={state.dtrEntries}
+          weekday={weekday}
+          hoursFor={hoursFor}
+          onStartDtrEdit={startDtrEdit}
+          onDeleteDtr={deleteDtr}
+        />
       )}
 
       {tab === "Dashboard" && selected ? (
-        <div className="grid gap-5">
-          <Panel
-            title="OJT Trainee Dashboard"
-            subtitle="Select an employee to view their complete OJT summary."
-          >
-            <div className="mb-4 flex justify-end">
-              <Field label="Employee">
-                <select
-                  className={inputClass}
-                  value={selectedId}
-                  onChange={(e) => setSelectedId(e.target.value)}
-                >
-                  {summary.map((row) => (
-                    <option key={row.id} value={row.id}>
-                      {row.id}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <Stat label="Full Name" value={selected.name} />
-              <Stat label="Department" value={selected.department} />
-              <Stat label="Required Hours" value={selected.requiredHours} />
-              <Stat label="Hours Completed" value={selected.completedHours} />
-              <Stat label="Hours Remaining" value={selected.remainingHours} />
-              <Stat label="Progress %" value={percent(selected.progress)} />
-              <Stat label="Days Present" value={selected.present} />
-              <Stat label="Days Absent" value={selected.absent} />
-              <Stat label="Half Days" value={selected.halfDay} />
-              <Stat label="Excused" value={selected.excused} />
-              <Stat label="Date Started" value={selected.dateStarted || "—"} />
-              <Stat label="OJT Status" value={selected.status} />
-            </div>
-            <div className="mt-5 h-3.5 overflow-hidden rounded-full bg-slate-900/8">
-              <span
-                className="block h-full bg-linear-to-r from-[#de8c3f] to-[#ffb15e]"
-                style={{ width: `${Math.min(selected.progress * 100, 100)}%` }}
-              />
-            </div>
-          </Panel>
-          <Panel
-            title="Recent Attendance Log"
-            subtitle="Last 10 entries for the selected employee."
-          >
-            <Table
-              columns={[
-                "Date",
-                "Day",
-                "In AM",
-                "Out AM",
-                "In PM",
-                "Out PM",
-                "Hours",
-                "Status",
-                "Remarks",
-              ]}
-              rows={recent.map((row) => [
-                row.date,
-                weekday(row.date),
-                row.inAm || "—",
-                row.outAm || "—",
-                row.inPm || "—",
-                row.outPm || "—",
-                hoursFor(row) || "—",
-                row.status,
-                row.remarks || "—",
-              ])}
-            />
-          </Panel>
-        </div>
+        <Dashboard
+          selectedId={selectedId}
+          setSelectedId={setSelectedId}
+          summary={summary}
+          selected={selected}
+          percent={percent}
+          recent={recent}
+          weekday={weekday}
+          hoursFor={hoursFor}
+        />
       ) : null}
 
       {tab === "Dashboard" && !selected ? (
@@ -574,101 +419,11 @@ export default function App() {
       ) : null}
 
       {tab === "Summary" && (
-        <Panel
-          title="OJT Progress Summary"
-          subtitle="All trainees ranked by hours completed."
-        >
-          <Table
-            columns={[
-              "#",
-              "Employee ID",
-              "Full Name",
-              "Dept",
-              "Required",
-              "Completed",
-              "Remaining",
-              "Progress",
-              "Present",
-              "Absent",
-              "Half Day",
-              "Status",
-            ]}
-            rows={summary.map((row, index) => [
-              index + 1,
-              row.id,
-              row.name,
-              row.department,
-              row.requiredHours,
-              row.completedHours,
-              row.remainingHours,
-              percent(row.progress),
-              row.present,
-              row.absent,
-              row.halfDay,
-              row.status,
-            ])}
-            footer={[
-              "Totals / Avg",
-              "",
-              `${summary.length} trainees`,
-              "",
-              totals.requiredHours,
-              totals.completedHours,
-              totals.remainingHours,
-              percent(totals.averageProgress),
-              totals.present,
-              totals.absent,
-              totals.halfDay,
-              `${percent(totals.completionRate)} complete`,
-            ]}
-          />
-        </Panel>
+        <Summary summary={summary} totals={totals} percent={percent} />
       )}
 
       {tab === "Certificates" && (
-        <div className="grid gap-5">
-          <Panel
-            title="Completion Certificates"
-            subtitle="Eligibility is based on completed hours greater than or equal to required hours."
-          >
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <Stat label="Total Trainees" value={totals.count} />
-              <Stat label="Eligible" value={totals.eligible} />
-              <Stat
-                label="In Progress"
-                value={totals.count - totals.eligible}
-              />
-              <Stat
-                label="Completion Rate"
-                value={percent(totals.completionRate)}
-              />
-            </div>
-          </Panel>
-          <Panel title="Certificate Tracker">
-            <Table
-              columns={[
-                "Employee ID",
-                "Full Name",
-                "Dept",
-                "Required",
-                "Completed",
-                "Progress",
-                "Certificate Status",
-                "Date Started",
-              ]}
-              rows={summary.map((row) => [
-                row.id,
-                row.name,
-                row.department,
-                row.requiredHours,
-                row.completedHours,
-                percent(row.progress),
-                row.certificate,
-                row.dateStarted || "—",
-              ])}
-            />
-          </Panel>
-        </div>
+        <Certificates totals={totals} summary={summary} percent={percent} />
       )}
 
       {confirmState ? (
@@ -689,10 +444,7 @@ export default function App() {
           subtitle="Fill in the trainee details, then save to update the master list."
           onClose={cancelEmployeeEdit}
         >
-          <form
-            className="grid gap-3 md:grid-cols-2"
-            onSubmit={saveEmployee}
-          >
+          <form className="grid gap-3 md:grid-cols-2" onSubmit={saveEmployee}>
             <Field label="Employee ID">
               <input
                 className={inputClass}
@@ -931,95 +683,83 @@ export default function App() {
   );
 }
 
-function Panel({ title, subtitle, children }) {
-  return (
-    <section className={panelClass}>
-      <div className="mb-4">
-        <h2 className="mb-1 text-2xl font-bold text-[#122f4f]">{title}</h2>
-        {subtitle ? <p className="text-sm text-slate-500">{subtitle}</p> : null}
-      </div>
-      {children}
-    </section>
-  );
-}
+// function Field({ label, children }) {
+//   return (
+//     <label className="grid gap-2 text-sm font-semibold text-[#122f4f]">
+//       <span>{label}</span>
+//       {children}
+//     </label>
+//   );
+// }
 
-function Field({ label, children }) {
-  return (
-    <label className="grid gap-2 text-sm font-semibold text-[#122f4f]">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
-}
+// function Info({ title, text }) {
+//   return (
+//     <article className={cardClass}>
+//       <h3 className="text-lg font-bold text-[#122f4f]">{title}</h3>
+//       <p className="mt-2 text-sm leading-6 text-slate-500">{text}</p>
+//     </article>
+//   );
+// }
 
-function Info({ title, text }) {
-  return (
-    <article className={cardClass}>
-      <h3 className="text-lg font-bold text-[#122f4f]">{title}</h3>
-      <p className="mt-2 text-sm leading-6 text-slate-500">{text}</p>
-    </article>
-  );
-}
+// function Stat({ label, value }) {
+//   return (
+//     <article className={cardClass}>
+//       <span className="text-sm text-slate-500">{label}</span>
+//       <strong className="mt-2 block text-xl font-bold text-[#122f4f]">
+//         {value}
+//       </strong>
+//     </article>
+//   );
+// }
 
-function Stat({ label, value }) {
-  return (
-    <article className={cardClass}>
-      <span className="text-sm text-slate-500">{label}</span>
-      <strong className="mt-2 block text-xl font-bold text-[#122f4f]">
-        {value}
-      </strong>
-    </article>
-  );
-}
-
-function Table({ columns, rows, footer }) {
-  return (
-    <div className="overflow-auto rounded-[18px] border border-slate-900/12">
-      <table className="min-w-245 w-full border-collapse">
-        <thead>
-          <tr>
-            {columns.map((value) => (
-              <th
-                key={value}
-                className="bg-[#122f4f] px-3 py-3.5 text-left text-sm font-semibold text-white"
-              >
-                {value}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, index) => (
-            <tr key={index} className="even:bg-slate-900/3">
-              {row.map((value, cell) => (
-                <td
-                  key={cell}
-                  className="border-b border-slate-900/8 px-3 py-3.5 text-sm text-slate-700 align-top"
-                >
-                  {value}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-        {footer ? (
-          <tfoot>
-            <tr>
-              {footer.map((value, index) => (
-                <td
-                  key={index}
-                  className="bg-[#de8c3f]/14 px-3 py-3.5 text-sm font-semibold text-slate-800"
-                >
-                  {value}
-                </td>
-              ))}
-            </tr>
-          </tfoot>
-        ) : null}
-      </table>
-    </div>
-  );
-}
+// function Table({ columns, rows, footer }) {
+//   return (
+//     <div className="overflow-auto rounded-[18px] border border-slate-900/12">
+//       <table className="min-w-245 w-full border-collapse">
+//         <thead>
+//           <tr>
+//             {columns.map((value) => (
+//               <th
+//                 key={value}
+//                 className="bg-[#122f4f] px-3 py-3.5 text-left text-sm font-semibold text-white"
+//               >
+//                 {value}
+//               </th>
+//             ))}
+//           </tr>
+//         </thead>
+//         <tbody>
+//           {rows.map((row, index) => (
+//             <tr key={index} className="even:bg-slate-900/3">
+//               {row.map((value, cell) => (
+//                 <td
+//                   key={cell}
+//                   className="border-b border-slate-900/8 px-3 py-3.5 text-sm text-slate-700 align-top"
+//                 >
+//                   {value}
+//                 </td>
+//               ))}
+//             </tr>
+//           ))}
+//         </tbody>
+//         {footer ? (
+//           <tfoot>
+//             <tr>
+//               {footer.map((value, index) => (
+//                 <td
+//                   key={index}
+//                   className="bg-[#de8c3f]/14 px-3 py-3.5 text-sm font-semibold text-slate-800"
+//                 >
+//                   {value}
+//                 </td>
+//               ))}
+//             </tr>
+//           </tfoot>
+//         ) : null}
+//       </table>
+//     </div>
+//   );
+// }
 
 function ConfirmModal({
   title,

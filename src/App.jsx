@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Panel from "./components/sub-components/Panel";
 import Table from "./components/sub-components/Table";
 import Employees from "./components/Employees";
@@ -13,12 +13,14 @@ const DB_NAME = "dtr-tracker-db";
 const DB_VERSION = 1;
 const STORE_NAME = "app-state";
 const STATE_RECORD_KEY = "main";
+const BACKUP_HANDLE_KEY = "backup-directory-handle";
 const TABS = [
   "Employees",
   "DTR",
   "Dashboard",
   "Summary",
   "Certificates",
+  "Data Tools",
 ];
 const DEPARTMENTS = ["ECT", "EMT", "EET"];
 const STATUS_OPTIONS = [
@@ -108,11 +110,17 @@ export default function App() {
   const [dtrModalOpen, setDtrModalOpen] = useState(false);
   const [confirmState, setConfirmState] = useState(null);
   const [selectedId, setSelectedId] = useState("");
+  const [backupDirectoryHandle, setBackupDirectoryHandle] = useState(null);
+  const [backupStatus, setBackupStatus] = useState("Backups not set");
+  const [isBackingUp, setIsBackingUp] = useState(false);
+  const lastSavedSignatureRef = useRef("");
+  const skipNextBackupRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
 
-    loadState().then((savedState) => {
+    Promise.all([loadState(), loadBackupDirectoryHandle()]).then(
+      ([savedState, savedHandle]) => {
       if (cancelled) return;
       setState(savedState);
       setSelectedId(savedState.employees[0]?.id || "");
@@ -120,8 +128,11 @@ export default function App() {
         ...EMPTY_EMPLOYEE,
         id: nextEmployeeId(savedState.employees),
       });
+      setBackupDirectoryHandle(savedHandle);
+      lastSavedSignatureRef.current = stateSignature(savedState);
       setIsHydrated(true);
-    });
+      },
+    );
 
     return () => {
       cancelled = true;
@@ -138,8 +149,32 @@ export default function App() {
 
   useEffect(() => {
     if (!isHydrated) return;
+    if (backupDirectoryHandle) {
+      setBackupStatus((current) =>
+        current === "Backups not set" ? "Backup folder connected" : current,
+      );
+    }
+  }, [backupDirectoryHandle, isHydrated]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    const signature = stateSignature(state);
+    if (signature === lastSavedSignatureRef.current) return;
+
+    lastSavedSignatureRef.current = signature;
     saveState(state);
-  }, [isHydrated, state]);
+
+    if (skipNextBackupRef.current) {
+      skipNextBackupRef.current = false;
+      return;
+    }
+
+    if (backupDirectoryHandle) {
+      void writeAutomaticBackup(backupDirectoryHandle, state, setBackupStatus, setIsBackingUp);
+    } else {
+      setBackupStatus("Backups not set");
+    }
+  }, [backupDirectoryHandle, isHydrated, state]);
 
   useEffect(
     () =>
@@ -346,6 +381,84 @@ export default function App() {
     downloadWorkbook(output, `dtr-tracker-${timestampForFilename()}.xlsx`);
   };
 
+  const chooseBackupFolder = async () => {
+    if (!window.showDirectoryPicker) {
+      setBackupStatus("Backup folders need Chrome or Edge");
+      return;
+    }
+
+    try {
+      const directoryHandle = await window.showDirectoryPicker({
+        id: "dtr-tracker-backups",
+        mode: "readwrite",
+      });
+      await saveBackupDirectoryHandle(directoryHandle);
+      setBackupDirectoryHandle(directoryHandle);
+      await writeAutomaticBackup(directoryHandle, state, setBackupStatus, setIsBackingUp);
+    } catch (error) {
+      if (error?.name !== "AbortError") {
+        setBackupStatus("Backup folder access was not saved");
+      }
+    }
+  };
+
+  const restoreFromBackup = async () => {
+    if (!window.showOpenFilePicker) {
+      setBackupStatus("Backup restore needs Chrome or Edge");
+      return;
+    }
+
+    try {
+      const fileHandles = await window.showOpenFilePicker({
+        id: "dtr-tracker-restore",
+        multiple: true,
+        types: [
+          {
+            description: "CSV backups",
+            accept: { "text/csv": [".csv"] },
+          },
+        ],
+      });
+      const handlesToRead = await withMatchingBackupFiles(
+        fileHandles,
+        backupDirectoryHandle,
+      );
+      const nextState = await readStateFromBackupFiles(handlesToRead);
+      if (!nextState.employees.length && !nextState.dtrEntries.length) {
+        setBackupStatus("Selected CSV files were empty");
+        return;
+      }
+
+      setConfirmState({
+        title: "Restore Backup Data?",
+        message:
+          "This will replace the current employees and DTR records with the selected CSV backup files.",
+        confirmLabel: "Restore Backup",
+        danger: true,
+        onConfirm: () => {
+          skipNextBackupRef.current = true;
+          setState(nextState);
+          setSelectedId(nextState.employees[0]?.id || "");
+          setEditingEmployeeId("");
+          setEditingDtrId("");
+          setEmployeeModalOpen(false);
+          setDtrModalOpen(false);
+          setEmployeeDraft({
+            ...EMPTY_EMPLOYEE,
+            id: nextEmployeeId(nextState.employees),
+          });
+          setDtrDraft(EMPTY_DTR);
+          setBackupStatus("Backup restored to IndexedDB");
+          setConfirmState(null);
+        },
+      });
+    } catch (error) {
+      if (error?.name !== "AbortError") {
+        setBackupStatus("Backup restore was cancelled or invalid");
+      }
+    }
+  };
+
   return (
     <div className="mx-auto max-w-360 p-4 md:p-6">
       <header className="grid gap-5 rounded-[28px] bg-[radial-gradient(circle_at_top_right,rgba(222,140,63,0.35),transparent_30%),linear-gradient(135deg,#122f4f_0%,#0b1f36_100%)] p-7 text-white shadow-[0_18px_36px_rgba(18,47,79,0.12)] lg:grid-cols-[1.6fr_1fr]">
@@ -361,18 +474,9 @@ export default function App() {
           </div>
         </div>
         <div className="grid gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="justify-self-start rounded-full border border-white/15 bg-white/12 px-4 py-2.5 text-sm font-semibold text-white">
-              {formatLiveDateTime(currentTime)}
-            </p>
-            <button
-              className="rounded-full border border-[#ffd4a8]/45 bg-[#de8c3f] px-4 py-2.5 text-sm font-semibold text-white transition hover:-translate-y-0.5"
-              type="button"
-              onClick={exportExcel}
-            >
-              Export Excel
-            </button>
-          </div>
+          <p className="justify-self-start rounded-full border border-white/15 bg-white/12 px-4 py-2.5 text-sm font-semibold text-white">
+            {formatLiveDateTime(currentTime)}
+          </p>
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-3">
             <Stat label="Trainees" value={summary.length} />
             <Stat label="Logs" value={state.dtrEntries.length} />
@@ -471,6 +575,67 @@ export default function App() {
 
       {tab === "Certificates" && (
         <Certificates totals={totals} summary={summary} percent={percent} />
+      )}
+
+      {tab === "Data Tools" && (
+        <Panel
+          title="Data Tools"
+          subtitle="Manage Excel exports, local browser backups, and CSV recovery in one place."
+        >
+          <div className="grid gap-4 md:grid-cols-2">
+            <article className={cardClass}>
+              <p className="text-[0.78rem] font-bold uppercase tracking-[0.16em] text-[#de8c3f]">
+                Excel Export
+              </p>
+              <h3 className="mt-2 text-xl font-bold text-[#122f4f]">
+                Download the workbook template
+              </h3>
+              <p className="mt-2 text-sm leading-6 text-slate-500">
+                Generate the styled Excel tracker with the current employees, DTR entries, dashboard formulas, and summary data.
+              </p>
+              <button
+                className={`${primaryButtonClass} mt-5`}
+                type="button"
+                onClick={exportExcel}
+              >
+                Export Excel
+              </button>
+            </article>
+
+            <article className={cardClass}>
+              <p className="text-[0.78rem] font-bold uppercase tracking-[0.16em] text-[#de8c3f]">
+                Browser Backups
+              </p>
+              <h3 className="mt-2 text-xl font-bold text-[#122f4f]">
+                Auto-save CSV backups
+              </h3>
+              <p className="mt-2 text-sm leading-6 text-slate-500">
+                Pick a folder once and the app will keep writing fresh CSV backups there whenever employee or attendance data changes.
+              </p>
+              <p className="mt-4 rounded-[16px] border border-slate-900/10 bg-white/75 px-4 py-3 text-sm font-semibold text-[#122f4f]">
+                {isBackingUp ? "Saving backup..." : backupStatus}
+              </p>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <button
+                  className={secondaryButtonClass}
+                  type="button"
+                  onClick={chooseBackupFolder}
+                >
+                  {backupDirectoryHandle
+                    ? "Change Backup Folder"
+                    : "Choose Backup Folder"}
+                </button>
+                <button
+                  className={secondaryButtonClass}
+                  type="button"
+                  onClick={restoreFromBackup}
+                >
+                  Restore Backup
+                </button>
+              </div>
+            </article>
+          </div>
+        </Panel>
       )}
 
       {confirmState ? (
@@ -1067,6 +1232,35 @@ async function saveState(state) {
   }
 }
 
+async function loadBackupDirectoryHandle() {
+  if (typeof window === "undefined" || !window.indexedDB) return null;
+
+  try {
+    const db = await openDatabase();
+    const handle = await runRequest(db, STORE_NAME, "readonly", (store) =>
+      store.get(BACKUP_HANDLE_KEY),
+    );
+    db.close();
+    return handle || null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveBackupDirectoryHandle(handle) {
+  if (typeof window === "undefined" || !window.indexedDB) return;
+
+  try {
+    const db = await openDatabase();
+    await runRequest(db, STORE_NAME, "readwrite", (store) =>
+      store.put(handle, BACKUP_HANDLE_KEY),
+    );
+    db.close();
+  } catch {
+    // Ignore so the app still works without automatic backups.
+  }
+}
+
 function normalizeState(value) {
   return {
     employees: Array.isArray(value?.employees) ? value.employees : [],
@@ -1102,6 +1296,160 @@ function runRequest(db, storeName, mode, callback) {
       reject(request.error || new Error("IndexedDB request failed."));
     transaction.onerror = () =>
       reject(transaction.error || new Error("IndexedDB transaction failed."));
+  });
+}
+
+async function writeAutomaticBackup(directoryHandle, state, setBackupStatus, setIsBackingUp) {
+  if (!directoryHandle) return;
+
+  setIsBackingUp(true);
+
+  try {
+    const permission = await ensureDirectoryPermission(directoryHandle);
+    if (permission !== "granted") {
+      setBackupStatus("Backup folder permission is needed");
+      return;
+    }
+
+    const backupsDirectory = await directoryHandle.getDirectoryHandle(
+      "dtr-tracker-backups",
+      { create: true },
+    );
+    const latestDirectory = await backupsDirectory.getDirectoryHandle("latest", {
+      create: true,
+    });
+    const snapshotsDirectory = await backupsDirectory.getDirectoryHandle(
+      "snapshots",
+      { create: true },
+    );
+
+    const employeesCsv = employeesToCsv(state.employees);
+    const dtrCsv = dtrToCsv(state.dtrEntries);
+    const timestamp = timestampForFilename();
+
+    await Promise.all([
+      writeTextFile(latestDirectory, "employees-latest.csv", employeesCsv),
+      writeTextFile(latestDirectory, "dtr-latest.csv", dtrCsv),
+      writeTextFile(snapshotsDirectory, `employees-${timestamp}.csv`, employeesCsv),
+      writeTextFile(snapshotsDirectory, `dtr-${timestamp}.csv`, dtrCsv),
+    ]);
+
+    setBackupStatus(`Backup saved ${formatBackupTime(new Date())}`);
+  } catch {
+    setBackupStatus("Automatic backup failed");
+  } finally {
+    setIsBackingUp(false);
+  }
+}
+
+async function ensureDirectoryPermission(directoryHandle) {
+  if (!directoryHandle) return "denied";
+  if (!directoryHandle.queryPermission) return "granted";
+
+  const options = { mode: "readwrite" };
+  const current = await directoryHandle.queryPermission(options);
+  if (current === "granted") return current;
+  return directoryHandle.requestPermission(options);
+}
+
+async function writeTextFile(directoryHandle, filename, contents) {
+  const fileHandle = await directoryHandle.getFileHandle(filename, {
+    create: true,
+  });
+  const writable = await fileHandle.createWritable();
+  await writable.write(contents);
+  await writable.close();
+}
+
+async function readStateFromBackupFiles(fileHandles) {
+  const parsed = {
+    employees: [],
+    dtrEntries: [],
+  };
+
+  for (const handle of fileHandles) {
+    const file = await handle.getFile();
+    const text = await file.text();
+    const normalizedName = file.name.toLowerCase();
+
+    if (normalizedName.includes("employee")) {
+      parsed.employees = parseEmployeesCsv(text);
+    } else if (normalizedName.includes("dtr")) {
+      parsed.dtrEntries = parseDtrCsv(text);
+    }
+  }
+
+  return parsed;
+}
+
+async function withMatchingBackupFiles(fileHandles, backupDirectoryHandle) {
+  const handles = [...fileHandles];
+  const names = new Set();
+
+  for (const handle of handles) {
+    const file = await handle.getFile();
+    names.add(file.name.toLowerCase());
+  }
+
+  for (const handle of [...handles]) {
+    const file = await handle.getFile();
+    const companion = await findCompanionBackupHandle(
+      file.name,
+      names,
+      backupDirectoryHandle,
+    );
+    if (!companion) continue;
+
+    const companionFile = await companion.getFile();
+    const lowerName = companionFile.name.toLowerCase();
+    if (!names.has(lowerName)) {
+      names.add(lowerName);
+      handles.push(companion);
+    }
+  }
+
+  return handles;
+}
+
+async function findCompanionBackupHandle(
+  filename,
+  selectedNames,
+  backupDirectoryHandle,
+) {
+  if (!backupDirectoryHandle) return null;
+
+  const lowerName = filename.toLowerCase();
+  const counterpartName = lowerName.startsWith("employees-")
+    ? lowerName.replace(/^employees-/, "dtr-")
+    : lowerName.startsWith("dtr-")
+      ? lowerName.replace(/^dtr-/, "employees-")
+      : "";
+
+  if (!counterpartName || selectedNames.has(counterpartName)) return null;
+
+  try {
+    const backupsDirectory = await backupDirectoryHandle.getDirectoryHandle(
+      "dtr-tracker-backups",
+    );
+    const directoryName = lowerName.includes("-latest.")
+      ? "latest"
+      : "snapshots";
+    const targetDirectory =
+      await backupsDirectory.getDirectoryHandle(directoryName);
+    return targetDirectory.getFileHandle(counterpartName);
+  } catch {
+    return null;
+  }
+}
+
+function stateSignature(state) {
+  return JSON.stringify({
+    employees: [...state.employees].sort((left, right) => left.id.localeCompare(right.id)),
+    dtrEntries: [...state.dtrEntries].sort((left, right) =>
+      `${left.employeeId}-${left.date}-${left.id}`.localeCompare(
+        `${right.employeeId}-${right.date}-${right.id}`,
+      ),
+    ),
   });
 }
 
@@ -1238,7 +1586,181 @@ function timestampForFilename() {
     String(value.getDate()).padStart(2, "0"),
     String(value.getHours()).padStart(2, "0"),
     String(value.getMinutes()).padStart(2, "0"),
+    String(value.getSeconds()).padStart(2, "0"),
   ].join("-");
+}
+
+function formatBackupTime(value) {
+  return value.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function employeesToCsv(employees) {
+  return toCsv(
+    [
+      "id",
+      "name",
+      "department",
+      "requiredHours",
+      "allowedSaturday",
+      "email",
+      "dateStarted",
+    ],
+    employees.map((employee) => [
+      employee.id,
+      employee.name,
+      employee.department,
+      Number(employee.requiredHours) || 0,
+      employee.allowedSaturday,
+      employee.email,
+      employee.dateStarted,
+    ]),
+  );
+}
+
+function dtrToCsv(dtrEntries) {
+  return toCsv(
+    [
+      "id",
+      "employeeId",
+      "date",
+      "inAm",
+      "outAm",
+      "inPm",
+      "outPm",
+      "status",
+      "remarks",
+    ],
+    dtrEntries.map((entry) => [
+      entry.id,
+      entry.employeeId,
+      entry.date,
+      entry.inAm,
+      entry.outAm,
+      entry.inPm,
+      entry.outPm,
+      entry.status,
+      entry.remarks,
+    ]),
+  );
+}
+
+function toCsv(headers, rows) {
+  return [headers, ...rows]
+    .map((row) => row.map((value) => escapeCsvCell(value ?? "")).join(","))
+    .join("\n");
+}
+
+function escapeCsvCell(value) {
+  const text = String(value);
+  if (/[",\n]/.test(text)) {
+    return `"${text.replaceAll('"', '""')}"`;
+  }
+  return text;
+}
+
+function parseEmployeesCsv(text) {
+  const [headers, ...rows] = parseCsv(text);
+  const headerMap = createHeaderMap(headers);
+
+  return rows
+    .filter((row) => row.some((value) => value.trim()))
+    .map((row) => ({
+      id: getCsvValue(row, headerMap, "id"),
+      name: getCsvValue(row, headerMap, "name"),
+      department: getCsvValue(row, headerMap, "department") || "ECT",
+      requiredHours: Number(getCsvValue(row, headerMap, "requiredHours")) || 0,
+      allowedSaturday:
+        getCsvValue(row, headerMap, "allowedSaturday") || "No",
+      email: getCsvValue(row, headerMap, "email"),
+      dateStarted: getCsvValue(row, headerMap, "dateStarted"),
+    }))
+    .filter((row) => row.id && row.name);
+}
+
+function parseDtrCsv(text) {
+  const [headers, ...rows] = parseCsv(text);
+  const headerMap = createHeaderMap(headers);
+
+  return rows
+    .filter((row) => row.some((value) => value.trim()))
+    .map((row, index) => ({
+      id: getCsvValue(row, headerMap, "id") || `restored-${Date.now()}-${index}`,
+      employeeId: getCsvValue(row, headerMap, "employeeId"),
+      date: getCsvValue(row, headerMap, "date"),
+      inAm: getCsvValue(row, headerMap, "inAm"),
+      outAm: getCsvValue(row, headerMap, "outAm"),
+      inPm: getCsvValue(row, headerMap, "inPm"),
+      outPm: getCsvValue(row, headerMap, "outPm"),
+      status: getCsvValue(row, headerMap, "status") || "Present",
+      remarks: getCsvValue(row, headerMap, "remarks"),
+    }))
+    .filter((row) => row.employeeId && row.date);
+}
+
+function parseCsv(text) {
+  const rows = [];
+  let currentRow = [];
+  let currentValue = "";
+  let insideQuotes = false;
+
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    const nextCharacter = text[index + 1];
+
+    if (character === '"') {
+      if (insideQuotes && nextCharacter === '"') {
+        currentValue += '"';
+        index += 1;
+      } else {
+        insideQuotes = !insideQuotes;
+      }
+      continue;
+    }
+
+    if (character === "," && !insideQuotes) {
+      currentRow.push(currentValue);
+      currentValue = "";
+      continue;
+    }
+
+    if ((character === "\n" || character === "\r") && !insideQuotes) {
+      if (character === "\r" && nextCharacter === "\n") {
+        index += 1;
+      }
+      currentRow.push(currentValue);
+      rows.push(currentRow);
+      currentRow = [];
+      currentValue = "";
+      continue;
+    }
+
+    currentValue += character;
+  }
+
+  if (currentValue || currentRow.length) {
+    currentRow.push(currentValue);
+    rows.push(currentRow);
+  }
+
+  return rows;
+}
+
+function createHeaderMap(headers = []) {
+  return headers.reduce((map, header, index) => {
+    map[header] = index;
+    return map;
+  }, {});
+}
+
+function getCsvValue(row, headerMap, key) {
+  const index = headerMap[key];
+  return index === undefined ? "" : row[index] || "";
 }
 
 function downloadWorkbook(buffer, filename) {

@@ -308,6 +308,44 @@ export default function App() {
     setDtrDraft(EMPTY_DTR);
   };
 
+  const exportExcel = async () => {
+    const { default: ExcelJS } = await import("exceljs");
+    const response = await fetch("/OJT_Tracker_template.xlsx");
+
+    if (!response.ok) {
+      throw new Error("Failed to load the Excel template.");
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    const templateBuffer = await response.arrayBuffer();
+    await workbook.xlsx.load(templateBuffer);
+
+    const employeesSheet = workbook.getWorksheet("Employees");
+    const dtrSheet = workbook.getWorksheet("DTR");
+    const dashboardSheet = workbook.getWorksheet("Dashboard");
+    const listsSheet = workbook.getWorksheet("Lists");
+    const instructionsSheet = workbook.getWorksheet("Instructions");
+    const certificatesSheet = workbook.getWorksheet("Certificates");
+
+    fillEmployeesSheet(employeesSheet, state.employees);
+    fillDtrSheet(dtrSheet, state.dtrEntries);
+    fillEmployeeListSheet(listsSheet, state.employees);
+    configureDashboardSheet(
+      dashboardSheet,
+      state.employees,
+      selectedId || state.employees[0]?.id || "",
+    );
+
+    if (instructionsSheet) instructionsSheet.state = "hidden";
+    if (certificatesSheet) certificatesSheet.state = "hidden";
+
+    workbook.calcProperties.fullCalcOnLoad = true;
+    workbook.calcProperties.forceFullCalc = true;
+
+    const output = await workbook.xlsx.writeBuffer();
+    downloadWorkbook(output, `dtr-tracker-${timestampForFilename()}.xlsx`);
+  };
+
   return (
     <div className="mx-auto max-w-360 p-4 md:p-6">
       <header className="grid gap-5 rounded-[28px] bg-[radial-gradient(circle_at_top_right,rgba(222,140,63,0.35),transparent_30%),linear-gradient(135deg,#122f4f_0%,#0b1f36_100%)] p-7 text-white shadow-[0_18px_36px_rgba(18,47,79,0.12)] lg:grid-cols-[1.6fr_1fr]">
@@ -323,9 +361,18 @@ export default function App() {
           </div>
         </div>
         <div className="grid gap-4">
-          <p className="justify-self-start rounded-full border border-white/15 bg-white/12 px-4 py-2.5 text-sm font-semibold text-white">
-            {formatLiveDateTime(currentTime)}
-          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="justify-self-start rounded-full border border-white/15 bg-white/12 px-4 py-2.5 text-sm font-semibold text-white">
+              {formatLiveDateTime(currentTime)}
+            </p>
+            <button
+              className="rounded-full border border-[#ffd4a8]/45 bg-[#de8c3f] px-4 py-2.5 text-sm font-semibold text-white transition hover:-translate-y-0.5"
+              type="button"
+              onClick={exportExcel}
+            >
+              Export Excel
+            </button>
+          </div>
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-3">
             <Stat label="Trainees" value={summary.length} />
             <Stat label="Logs" value={state.dtrEntries.length} />
@@ -1056,4 +1103,164 @@ function runRequest(db, storeName, mode, callback) {
     transaction.onerror = () =>
       reject(transaction.error || new Error("IndexedDB transaction failed."));
   });
+}
+
+function fillEmployeesSheet(sheet, employees) {
+  if (!sheet) return;
+
+  sheet.views = [
+    {
+      state: "frozen",
+      ySplit: 3,
+      topLeftCell: "A4",
+      activeCell: "A4",
+      showGridLines: false,
+      zoomScale: 100,
+      zoomScaleNormal: 100,
+      workbookViewId: 0,
+    },
+  ];
+
+  for (let row = 4; row <= 1003; row += 1) {
+    for (let column = 1; column <= 7; column += 1) {
+      sheet.getRow(row).getCell(column).value = null;
+    }
+  }
+
+  employees.slice(0, 1000).forEach((employee, index) => {
+    const row = sheet.getRow(4 + index);
+    row.getCell(1).value = employee.id || "";
+    row.getCell(2).value = employee.name || "";
+    row.getCell(3).value = employee.department || "";
+    row.getCell(4).value = Number(employee.requiredHours) || 0;
+    row.getCell(5).value = employee.allowedSaturday || "";
+    row.getCell(6).value = employee.email || "";
+    row.getCell(7).value = employee.dateStarted || "";
+  });
+}
+
+function fillDtrSheet(sheet, dtrEntries) {
+  if (!sheet) return;
+
+  sheet.views = [
+    {
+      state: "frozen",
+      ySplit: 2,
+      topLeftCell: "A3",
+      activeCell: "A3",
+      showGridLines: false,
+      zoomScale: 100,
+      zoomScaleNormal: 100,
+      workbookViewId: 0,
+    },
+  ];
+
+  const sortedEntries = [...dtrEntries]
+    .filter((entry) => entry.employeeId && entry.date)
+    .sort(
+      (left, right) =>
+        left.employeeId.localeCompare(right.employeeId) ||
+        left.date.localeCompare(right.date) ||
+        String(left.id).localeCompare(String(right.id)),
+    );
+
+  for (let row = 3; row <= 2002; row += 1) {
+    const currentRow = sheet.getRow(row);
+    currentRow.getCell(1).value = null;
+    currentRow.getCell(3).value = null;
+    currentRow.getCell(5).value = null;
+    currentRow.getCell(6).value = null;
+    currentRow.getCell(7).value = null;
+    currentRow.getCell(8).value = null;
+    currentRow.getCell(10).value = null;
+    currentRow.getCell(11).value = null;
+  }
+
+  sortedEntries.slice(0, 2000).forEach((entry, index) => {
+    const row = sheet.getRow(3 + index);
+    row.getCell(1).value = entry.employeeId || "";
+    row.getCell(3).value = toExcelDate(entry.date);
+    row.getCell(5).value = entry.inAm || null;
+    row.getCell(6).value = entry.outAm || null;
+    row.getCell(7).value = entry.inPm || null;
+    row.getCell(8).value = entry.outPm || null;
+    row.getCell(10).value = entry.status || "";
+    row.getCell(11).value = entry.remarks || null;
+  });
+}
+
+function fillEmployeeListSheet(sheet, employees) {
+  if (!sheet) return;
+
+  for (let row = 1; row <= 1000; row += 1) {
+    sheet.getRow(row).getCell(1).value = null;
+  }
+
+  if (!employees.length) {
+    sheet.getCell("A1").value = "";
+    return;
+  }
+
+  employees.slice(0, 1000).forEach((employee, index) => {
+    sheet.getRow(1 + index).getCell(1).value = employee.id || "";
+  });
+}
+
+function configureDashboardSheet(sheet, employees, selectedEmployeeId) {
+  if (!sheet) return;
+
+  const lastListRow = Math.max(employees.length, 1);
+  const employeeId = employees.some((row) => row.id === selectedEmployeeId)
+    ? selectedEmployeeId
+    : employees[0]?.id || "";
+
+  sheet.getCell("E4").value = employeeId;
+  sheet.getCell("E4").dataValidation = {
+    type: "list",
+    allowBlank: employees.length === 0,
+    showErrorMessage: true,
+    formulae: [`Lists!$A$1:$A$${lastListRow}`],
+  };
+}
+
+function toExcelDate(value) {
+  if (!value) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  if (!year || !month || !day) return null;
+  return new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+}
+
+function timestampForFilename() {
+  const value = new Date();
+  return [
+    value.getFullYear(),
+    String(value.getMonth() + 1).padStart(2, "0"),
+    String(value.getDate()).padStart(2, "0"),
+    String(value.getHours()).padStart(2, "0"),
+    String(value.getMinutes()).padStart(2, "0"),
+  ].join("-");
+}
+
+function downloadWorkbook(buffer, filename) {
+  const blob = new Blob(
+    [
+      buffer instanceof ArrayBuffer
+        ? buffer
+        : buffer.buffer.slice(
+            buffer.byteOffset,
+            buffer.byteOffset + buffer.byteLength,
+          ),
+    ],
+    {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    },
+  );
+  const url = window.URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.URL.revokeObjectURL(url);
 }

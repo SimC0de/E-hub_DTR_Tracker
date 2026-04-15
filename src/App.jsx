@@ -15,11 +15,11 @@ const STORE_NAME = "app-state";
 const STATE_RECORD_KEY = "main";
 const BACKUP_HANDLE_KEY = "backup-directory-handle";
 const TABS = [
+  "Dashboard",
   "Employees",
   "DTR",
-  "Dashboard",
-  "Summary",
   "Certificates",
+  "Summary",
   "Data Tools",
 ];
 const DEPARTMENTS = ["ECT", "EMT", "EET"];

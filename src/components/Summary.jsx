@@ -1,7 +1,7 @@
 import Panel from "./sub-components/Panel";
 import Table from "./sub-components/Table";
 
-export default function Summary({ summary, totals, percent }) {
+export default function Summary({ summary, totals, percent, formatHours }) {
   return (
     <Panel
       title="OJT Progress Summary"
@@ -28,8 +28,8 @@ export default function Summary({ summary, totals, percent }) {
           row.name,
           row.department,
           row.requiredHours,
-          row.completedHours,
-          row.remainingHours,
+          formatHours(row.completedHours),
+          formatHours(row.remainingHours),
           percent(row.progress),
           row.present,
           row.absent,
@@ -42,8 +42,8 @@ export default function Summary({ summary, totals, percent }) {
           `${summary.length} trainees`,
           "",
           totals.requiredHours,
-          totals.completedHours,
-          totals.remainingHours,
+          formatHours(totals.completedHours),
+          formatHours(totals.remainingHours),
           percent(totals.averageProgress),
           totals.present,
           totals.absent,

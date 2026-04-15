@@ -2,7 +2,7 @@ import Panel from "./sub-components/Panel";
 import Table from "./sub-components/Table";
 import Stat from "./sub-components/Stat";
 
-export default function Certificates({ totals, summary, percent }) {
+export default function Certificates({ totals, summary, percent, formatHours }) {
   return (
     <div className="grid gap-5">
       <Panel
@@ -36,7 +36,7 @@ export default function Certificates({ totals, summary, percent }) {
             row.name,
             row.department,
             row.requiredHours,
-            row.completedHours,
+            formatHours(row.completedHours),
             percent(row.progress),
             row.certificate,
             row.dateStarted || "—",

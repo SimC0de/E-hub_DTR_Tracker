@@ -77,6 +77,17 @@ const EMPTY_DTR = {
   status: "Present",
   remarks: "",
 };
+const DTR_TIME_TEMPLATES = [
+  {
+    label: "8:00 AM - 12:00 PM / 1:00 PM - 5:00 PM",
+    values: {
+      inAm: "8:00 AM",
+      outAm: "12:00 PM",
+      inPm: "1:00 PM",
+      outPm: "5:00 PM",
+    },
+  },
+];
 const EMPTY_STATE = {
   employees: [],
   dtrEntries: [],
@@ -109,6 +120,8 @@ export default function App() {
   const [employeeModalOpen, setEmployeeModalOpen] = useState(false);
   const [dtrModalOpen, setDtrModalOpen] = useState(false);
   const [confirmState, setConfirmState] = useState(null);
+  const [dtrErrors, setDtrErrors] = useState([]);
+  const [toastState, setToastState] = useState(null);
   const [selectedId, setSelectedId] = useState("");
   const [backupDirectoryHandle, setBackupDirectoryHandle] = useState(null);
   const [backupStatus, setBackupStatus] = useState("Backups not set");
@@ -176,6 +189,15 @@ export default function App() {
     }
   }, [backupDirectoryHandle, isHydrated, state]);
 
+  useEffect(() => {
+    if (!toastState) return;
+    const timer = window.setTimeout(() => {
+      setToastState(null);
+    }, 5000);
+
+    return () => window.clearTimeout(timer);
+  }, [toastState]);
+
   useEffect(
     () =>
       setEmployeeDraft((value) =>
@@ -209,6 +231,7 @@ export default function App() {
   const openAddDtrModal = () => {
     setEditingDtrId("");
     setDtrDraft(EMPTY_DTR);
+    setDtrErrors([]);
     setDtrModalOpen(true);
   };
 
@@ -242,10 +265,20 @@ export default function App() {
 
   const saveDtr = (event) => {
     event.preventDefault();
-    if (!dtrDraft.employeeId || !dtrDraft.date) return;
+    const errors = validateDtrDraft(dtrDraft, state.employees);
+    if (errors.length) {
+      setDtrErrors(errors);
+      setToastState({
+        tone: "error",
+        title: "Unable to save DTR entry",
+        messages: errors,
+      });
+      return;
+    }
+    const normalizedDraft = normalizeDtrDraft(dtrDraft);
     const nextEntry = editingDtrId
-      ? { id: editingDtrId, ...dtrDraft }
-      : { id: String(Date.now()), ...dtrDraft };
+      ? { id: editingDtrId, ...normalizedDraft }
+      : { id: String(Date.now()), ...normalizedDraft };
     setState((current) => ({
       ...current,
       dtrEntries: editingDtrId
@@ -254,8 +287,9 @@ export default function App() {
           )
         : [nextEntry, ...current.dtrEntries],
     }));
-    setSelectedId(dtrDraft.employeeId);
+    setSelectedId(normalizedDraft.employeeId);
     setEditingDtrId("");
+    setDtrErrors([]);
     setDtrModalOpen(false);
     setDtrDraft((current) => ({
       ...EMPTY_DTR,
@@ -304,6 +338,7 @@ export default function App() {
   const startDtrEdit = (row) => {
     setEditingDtrId(row.id);
     setDtrDraft({ ...row });
+    setDtrErrors([]);
     setDtrModalOpen(true);
   };
 
@@ -322,6 +357,7 @@ export default function App() {
         if (editingDtrId === dtrId) {
           setEditingDtrId("");
           setDtrDraft(EMPTY_DTR);
+          setDtrErrors([]);
         }
         setConfirmState(null);
       },
@@ -341,6 +377,7 @@ export default function App() {
     setEditingDtrId("");
     setDtrModalOpen(false);
     setDtrDraft(EMPTY_DTR);
+    setDtrErrors([]);
   };
 
   const exportExcel = async () => {
@@ -461,6 +498,15 @@ export default function App() {
 
   return (
     <div className="mx-auto max-w-360 p-4 md:p-6">
+      {toastState ? (
+        <Toast
+          tone={toastState.tone}
+          title={toastState.title}
+          messages={toastState.messages}
+          onClose={() => setToastState(null)}
+        />
+      ) : null}
+
       <header className="grid gap-5 rounded-[28px] bg-[radial-gradient(circle_at_top_right,rgba(222,140,63,0.35),transparent_30%),linear-gradient(135deg,#122f4f_0%,#0b1f36_100%)] p-7 text-white shadow-[0_18px_36px_rgba(18,47,79,0.12)] lg:grid-cols-[1.6fr_1fr]">
         <div className="flex">
           <img src="favicon2.png" className="max-w-45 h-auto" />
@@ -537,6 +583,7 @@ export default function App() {
           dtrEntries={state.dtrEntries}
           weekday={weekday}
           hoursFor={hoursFor}
+          formatHours={formatHours}
           onStartDtrEdit={startDtrEdit}
           onDeleteDtr={deleteDtr}
         />
@@ -550,8 +597,12 @@ export default function App() {
           selected={selected}
           percent={percent}
           recent={recent}
+          attendanceEntries={state.dtrEntries.filter(
+            (row) => row.employeeId === selected?.id,
+          )}
           weekday={weekday}
           hoursFor={hoursFor}
+          formatHours={formatHours}
         />
       ) : null}
 
@@ -570,11 +621,21 @@ export default function App() {
       ) : null}
 
       {tab === "Summary" && (
-        <Summary summary={summary} totals={totals} percent={percent} />
+        <Summary
+          summary={summary}
+          totals={totals}
+          percent={percent}
+          formatHours={formatHours}
+        />
       )}
 
       {tab === "Certificates" && (
-        <Certificates totals={totals} summary={summary} percent={percent} />
+        <Certificates
+          totals={totals}
+          summary={summary}
+          percent={percent}
+          formatHours={formatHours}
+        />
       )}
 
       {tab === "Data Tools" && (
@@ -770,20 +831,18 @@ export default function App() {
         >
           <form className="grid gap-3 md:grid-cols-2" onSubmit={saveDtr}>
             <Field label="Employee ID">
-              <select
-                className={inputClass}
+              <SearchableSelect
                 value={dtrDraft.employeeId}
-                onChange={(e) =>
-                  setDtrDraft({ ...dtrDraft, employeeId: e.target.value })
+                options={state.employees.map((row) => ({
+                  value: row.id,
+                  label: `(${row.id}) ${row.name}`,
+                  hint: row.department || "",
+                }))}
+                placeholder="Search employee ID or full name"
+                onChange={(nextValue) =>
+                  setDtrDraft({ ...dtrDraft, employeeId: nextValue })
                 }
-              >
-                <option value="">Select employee</option>
-                {state.employees.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.id}
-                  </option>
-                ))}
-              </select>
+              />
             </Field>
             <Field label="Date">
               <input
@@ -796,60 +855,83 @@ export default function App() {
               />
             </Field>
             <Field label="In AM">
-              <select
-                className={inputClass}
+              <SearchableSelect
                 value={dtrDraft.inAm}
-                onChange={(e) =>
-                  setDtrDraft({ ...dtrDraft, inAm: e.target.value })
+                options={TIME_OPTIONS.map((value) => ({
+                  value,
+                  label: value,
+                }))}
+                placeholder="Search or choose time"
+                onChange={(nextValue) =>
+                  setDtrDraft({ ...dtrDraft, inAm: nextValue })
                 }
-              >
-                <option value="">Select</option>
-                {TIME_OPTIONS.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
+              />
             </Field>
             <Field label="Out AM">
-              <select
-                className={inputClass}
+              <SearchableSelect
                 value={dtrDraft.outAm}
-                onChange={(e) =>
-                  setDtrDraft({ ...dtrDraft, outAm: e.target.value })
+                options={TIME_OPTIONS.map((value) => ({
+                  value,
+                  label: value,
+                }))}
+                placeholder="Search or choose time"
+                onChange={(nextValue) =>
+                  setDtrDraft({ ...dtrDraft, outAm: nextValue })
                 }
-              >
-                <option value="">Select</option>
-                {TIME_OPTIONS.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
+              />
             </Field>
+            <div className="md:col-span-2">
+              <div className="rounded-[18px] border border-slate-900/10 bg-white/80 px-4 py-4">
+                <p className="text-[0.78rem] font-bold uppercase tracking-[0.16em] text-[#de8c3f]">
+                  Time Templates
+                </p>
+                <p className="mt-2 text-sm leading-6 text-slate-500">
+                  Apply a standard schedule when a trainee should only use an approved time-in and time-out pattern.
+                </p>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  {DTR_TIME_TEMPLATES.map((template) => (
+                    <button
+                      key={template.label}
+                      className={secondaryButtonClass}
+                      type="button"
+                      onClick={() =>
+                        setDtrDraft((current) => ({
+                          ...current,
+                          ...template.values,
+                        }))
+                      }
+                    >
+                      {template.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
             <Field label="In PM">
-              <select
-                className={inputClass}
+              <SearchableSelect
                 value={dtrDraft.inPm}
-                onChange={(e) =>
-                  setDtrDraft({ ...dtrDraft, inPm: e.target.value })
+                options={TIME_OPTIONS.map((value) => ({
+                  value,
+                  label: value,
+                }))}
+                placeholder="Search or choose time"
+                onChange={(nextValue) =>
+                  setDtrDraft({ ...dtrDraft, inPm: nextValue })
                 }
-              >
-                <option value="">Select</option>
-                {TIME_OPTIONS.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
+              />
             </Field>
             <Field label="Out PM">
-              <select
-                className={inputClass}
+              <SearchableSelect
                 value={dtrDraft.outPm}
-                onChange={(e) =>
-                  setDtrDraft({ ...dtrDraft, outPm: e.target.value })
+                options={TIME_OPTIONS.map((value) => ({
+                  value,
+                  label: value,
+                }))}
+                placeholder="Search or choose time"
+                onChange={(nextValue) =>
+                  setDtrDraft({ ...dtrDraft, outPm: nextValue })
                 }
-              >
-                <option value="">Select</option>
-                {TIME_OPTIONS.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
+              />
             </Field>
             <Field label="Status">
               <select
@@ -875,7 +957,7 @@ export default function App() {
             </Field>
             <div className="grid content-end gap-2 md:col-span-2 md:grid-cols-[1fr_auto_auto] md:items-end">
               <p className="text-sm text-slate-500">
-                Calculated hours: {hoursFor(dtrDraft)}
+                Calculated hours: {formatHours(hoursFor(dtrDraft))}
               </p>
               <button
                 className={secondaryButtonClass}
@@ -1025,6 +1107,41 @@ function ConfirmModal({
   );
 }
 
+function Toast({ tone, title, messages, onClose }) {
+  const toneClass =
+    tone === "error"
+      ? "border-[#b13f2a]/25 bg-[linear-gradient(180deg,rgba(255,245,242,0.98),rgba(255,236,229,0.98))] text-[#8f2f21]"
+      : "border-slate-900/10 bg-white text-[#122f4f]";
+
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-6 z-[70] flex justify-center px-4">
+      <div
+        className={`pointer-events-auto w-full max-w-2xl rounded-[22px] border px-5 py-4 shadow-[0_22px_44px_rgba(11,31,54,0.18)] animate-[toast-slide_220ms_ease-out] ${toneClass}`}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-base font-bold">{title}</p>
+            {messages?.length ? (
+              <ul className="mt-2 list-disc pl-5 text-sm leading-6">
+                {messages.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          <button
+            className="rounded-full border border-current/15 px-3 py-1 text-sm font-semibold"
+            type="button"
+            onClick={onClose}
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FormModal({ eyebrow, title, subtitle, children, onClose }) {
   return (
     <div
@@ -1068,6 +1185,108 @@ function FormModal({ eyebrow, title, subtitle, children, onClose }) {
   );
 }
 
+function SearchableSelect({
+  value,
+  options,
+  onChange,
+  placeholder,
+}) {
+  const [query, setQuery] = useState("");
+  const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    const selectedOption = options.find((option) => option.value === value);
+    setQuery(selectedOption?.label || value || "");
+  }, [value]);
+
+  useEffect(() => {
+    const handlePointerDown = (event) => {
+      if (!containerRef.current?.contains(event.target)) {
+        setIsOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, []);
+
+  const filteredOptions = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+
+    if (!normalizedQuery) return options;
+
+    return options.filter((option) =>
+      `${option.value} ${option.label} ${option.hint || ""}`
+        .toLowerCase()
+        .includes(normalizedQuery),
+    );
+  }, [options, query]);
+
+  const commitValue = (nextValue) => {
+    onChange(nextValue.trim());
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <input
+        className={inputClass}
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setIsOpen(true);
+        }}
+        onFocus={() => setIsOpen(true)}
+        onBlur={() => {
+          commitValue(query);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            const selectedOption = options.find((option) => option.value === value);
+            setQuery(selectedOption?.label || value || "");
+            setIsOpen(false);
+          }
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commitValue(query);
+            setIsOpen(false);
+          }
+        }}
+        placeholder={placeholder}
+      />
+      {isOpen ? (
+        <div className="absolute z-20 mt-2 max-h-64 w-full overflow-auto rounded-[18px] border border-slate-900/10 bg-white p-2 shadow-[0_18px_36px_rgba(18,47,79,0.16)]">
+          {filteredOptions.length ? (
+            filteredOptions.map((option) => (
+              <button
+                key={option.value}
+                className="flex w-full flex-col rounded-[14px] px-3 py-2 text-left transition hover:bg-[#fff2e2]"
+                type="button"
+                onClick={() => {
+                  commitValue(option.value);
+                  setQuery(option.label);
+                  setIsOpen(false);
+                }}
+              >
+                <span className="font-semibold text-[#122f4f]">
+                  {option.label}
+                </span>
+                {option.hint ? (
+                  <span className="text-sm text-slate-500">{option.hint}</span>
+                ) : null}
+              </button>
+            ))
+          ) : (
+            <p className="px-3 py-3 text-sm text-slate-500">
+              No matching options found.
+            </p>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function buildSummary(employees, dtrEntries) {
   return employees
     .map((employee) => {
@@ -1102,7 +1321,7 @@ function buildSummary(employees, dtrEntries) {
       const certificate =
         completedHours >= requiredHours
           ? "ELIGIBLE - Ready to Print"
-          : `IN PROGRESS - ${remainingHours} hrs remaining`;
+          : `IN PROGRESS - ${formatHours(remainingHours)} hrs remaining`;
       return {
         ...employee,
         completedHours,
@@ -1154,13 +1373,90 @@ function getTotals(rows) {
 }
 
 function hoursFor(entry) {
-  if (!entry.inAm || !entry.outAm || !entry.inPm || !entry.outPm) return 0;
-  const total =
-    toHours(entry.outAm) -
-    toHours(entry.inAm) +
-    toHours(entry.outPm) -
-    toHours(entry.inPm);
+  const morningHours =
+    entry.inAm && entry.outAm ? toHours(entry.outAm) - toHours(entry.inAm) : 0;
+  const afternoonHours =
+    entry.inPm && entry.outPm ? toHours(entry.outPm) - toHours(entry.inPm) : 0;
+  const total = morningHours + afternoonHours;
   return total > 0 ? total : 0;
+}
+
+function validateDtrDraft(dtrDraft, employees) {
+  const errors = [];
+  const knownEmployee = employees.some((row) => row.id === dtrDraft.employeeId);
+  const inAm = normalizeTimeInput(dtrDraft.inAm);
+  const outAm = normalizeTimeInput(dtrDraft.outAm);
+  const inPm = normalizeTimeInput(dtrDraft.inPm);
+  const outPm = normalizeTimeInput(dtrDraft.outPm);
+
+  if (!dtrDraft.employeeId) {
+    errors.push("Employee ID is required.");
+  } else if (!knownEmployee) {
+    errors.push("Employee ID must match an existing employee.");
+  }
+
+  if (!dtrDraft.date) {
+    errors.push("Date is required.");
+  }
+
+  if (dtrDraft.inAm && !inAm) {
+    errors.push("In AM uses an invalid time format. Use values like 8:00 AM.");
+  }
+  if (dtrDraft.outAm && !outAm) {
+    errors.push("Out AM uses an invalid time format. Use values like 12:00 PM.");
+  }
+  if (dtrDraft.inPm && !inPm) {
+    errors.push("In PM uses an invalid time format. Use values like 1:00 PM.");
+  }
+  if (dtrDraft.outPm && !outPm) {
+    errors.push("Out PM uses an invalid time format. Use values like 5:00 PM.");
+  }
+
+  if ((dtrDraft.inAm && !dtrDraft.outAm) || (!dtrDraft.inAm && dtrDraft.outAm)) {
+    errors.push("AM attendance needs both In AM and Out AM.");
+  }
+  if ((dtrDraft.inPm && !dtrDraft.outPm) || (!dtrDraft.inPm && dtrDraft.outPm)) {
+    errors.push("PM attendance needs both In PM and Out PM.");
+  }
+  if (!dtrDraft.inAm && !dtrDraft.outAm && !dtrDraft.inPm && !dtrDraft.outPm) {
+    errors.push("Enter at least one complete AM or PM time range.");
+  }
+
+  if (inAm && outAm && toHours(outAm) <= toHours(inAm)) {
+    errors.push("Out AM must be later than In AM.");
+  }
+  if (inPm && outPm && toHours(outPm) <= toHours(inPm)) {
+    errors.push("Out PM must be later than In PM.");
+  }
+
+  return errors;
+}
+
+function normalizeDtrDraft(dtrDraft) {
+  return {
+    ...dtrDraft,
+    employeeId: dtrDraft.employeeId.trim(),
+    inAm: normalizeTimeInput(dtrDraft.inAm),
+    outAm: normalizeTimeInput(dtrDraft.outAm),
+    inPm: normalizeTimeInput(dtrDraft.inPm),
+    outPm: normalizeTimeInput(dtrDraft.outPm),
+    remarks: dtrDraft.remarks.trim(),
+  };
+}
+
+function normalizeTimeInput(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+
+  const match = raw.match(/^(\d{1,2}):([0-5]\d)\s*([AaPp][Mm])$/);
+  if (!match) return "";
+
+  const hour = Number(match[1]);
+  const minute = match[2];
+  const suffix = match[3].toUpperCase();
+
+  if (hour < 1 || hour > 12) return "";
+  return `${hour}:${minute} ${suffix}`;
 }
 
 function toHours(value) {
@@ -1181,6 +1477,11 @@ function weekday(date) {
 
 function percent(value) {
   return `${Math.round((value || 0) * 100)}%`;
+}
+
+function formatHours(value) {
+  const amount = Number(value) || 0;
+  return amount.toFixed(2);
 }
 
 function formatLiveDateTime(value) {
